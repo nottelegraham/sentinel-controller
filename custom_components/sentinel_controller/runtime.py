@@ -228,8 +228,12 @@ class Runtime:
     def _advice_interval(self, _now) -> None:
         self.hass.async_create_task(self.async_advise())
 
-    async def _history(self, entity_id: str, start: datetime) -> list[tuple[datetime, float]]:
-        """Numeric history of one entity from the recorder, values converted to mL for volume units."""
+    async def _history(self, entity_id: str, start: datetime, readings: bool = False) -> list[tuple[datetime, float]]:
+        """Numeric history of one entity from the recorder, values converted to mL for volume units.
+
+        readings=True (test results): each point is timed by when the test ran (a test_time/tested
+        attribute) or else when the sensor last reported, so two tests with the same result stay two
+        points; one point per reading time."""
         if not entity_id:
             return []
         cur = self.hass.states.get(entity_id)
@@ -253,8 +257,47 @@ class Runtime:
                 continue
             # Each reading's own unit; a reading stored without one takes the entity's current unit.
             unit = str((st.attributes or {}).get("unit_of_measurement") or cur_unit).strip()
-            out.append((st.last_changed, advisor.to_ml(v, unit) if unit.lower() in advisor.ML_PER_UNIT and unit else v))
+            when = st.last_changed
+            if readings:
+                when = st.last_updated
+                for a in advisor.READING_TIME_ATTRS:
+                    t = dt_util.parse_datetime(str((st.attributes or {}).get(a) or ""))
+                    if t is not None:
+                        when = dt_util.as_utc(t) if t.tzinfo else dt_util.as_utc(t.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE))
+                        break
+            out.append((when, advisor.to_ml(v, unit) if unit.lower() in advisor.ML_PER_UNIT and unit else v))
+        return advisor.dedupe_readings(out) if readings else out
+
+    # ------------------------------------------------------------------ dKH data sources
+    def dkh_sources(self) -> list[dict[str, Any]]:
+        """Recognised dKH sources on this Home Assistant (Sentinel KH sensors), for the Setup picker."""
+        from homeassistant.helpers import entity_registry as er
+        reg = er.async_get(self.hass)
+        entries = {plat: self.hass.config_entries.async_entries(plat) for plat, _k, _l in advisor.KNOWN_SOURCES}
+        out = []
+        for plat, key, lbl in advisor.KNOWN_SOURCES:
+            plat_entries = entries.get(plat, [])
+            for e in plat_entries:
+                ent = reg.async_get_entity_id("sensor", plat, f"{e.entry_id}_{key}")
+                if not ent:
+                    continue
+                st = self.hass.states.get(ent)
+                out.append({"id": advisor.source_id(plat, e.entry_id, key), "entity": ent,
+                            "label": lbl + (f" ({e.title})" if len(plat_entries) > 1 else ""),
+                            "state": st.state if st else None})
         return out
+
+    def resolve_dkh(self, cfg: dict) -> tuple[str, str]:
+        """(entity id, label) of the chosen dKH source. A Sentinel KH source that is gone resolves to ''."""
+        parsed = advisor.parse_source(cfg.get("dkh_source", ""))
+        if parsed is None:
+            ent = cfg.get("dkh_entity", "") or ""
+            st = self.hass.states.get(ent) if ent else None
+            return ent, (st.attributes.get("friendly_name") if st else "") or ent
+        from homeassistant.helpers import entity_registry as er
+        plat, entry_id, key = parsed
+        ent = er.async_get(self.hass).async_get_entity_id("sensor", plat, f"{entry_id}_{key}") or ""
+        return ent, advisor.source_label(key)
 
     async def async_advise(self) -> None:
         if not self.ctl:
@@ -265,10 +308,14 @@ class Runtime:
             return
         start = dt_util.now() - timedelta(days=max(1, float(cfg.get("window_days") or 7)))
         try:
-            dkh = await self._history(cfg.get("dkh_entity", ""), start)
+            dkh_ent, dkh_label = self.resolve_dkh(cfg)
+            cfg = {**cfg, "dkh_entity": dkh_ent}
+            dkh = await self._history(dkh_ent, start, readings=True)
             naoh = await self._history(cfg.get("naoh_entity", ""), start)
             kalk = await self._history(cfg.get("kalk_entity", ""), start)
             adv = advisor.recommend(cfg, dkh, naoh, kalk)
+            adv["source"] = dkh_label
+            adv["source_entity"] = dkh_ent
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Sentinel Controller alkalinity advice failed")
             return

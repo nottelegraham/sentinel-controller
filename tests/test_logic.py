@@ -418,3 +418,19 @@ def test_inside_band_but_trend_heads_out_still_acts():
     pts = [(T0 - timedelta(days=d), 8.0 + 0.15 * d) for d in (3, 2, 1, 0)]  # on target, falling 0.15/day
     a = advisor.recommend({**ADV, "tolerance": 0.3, "correction_days": 3}, pts, _naoh(240))
     assert a["state"] == "raise"
+
+
+def test_dkh_sources():
+    sid = advisor.source_id("aquarino_kh", "E1", "alkalinity_probe_mv")
+    assert advisor.parse_source(sid) == ("aquarino_kh", "E1", "alkalinity_probe_mv")
+    assert advisor.parse_source("custom") is None and advisor.parse_source("") is None
+    assert advisor.parse_source("aquarino_kh:E1:not_a_source") is None
+    assert "probe mV" in advisor.source_label("alkalinity_probe_mv")
+    assert advisor.parse_source("aquarino_kh:E1:alkalinity_average") == ("aquarino_kh", "E1", "alkalinity_average")
+    assert "average" in advisor.source_label("alkalinity_average")
+    t0 = datetime(2026, 12, 4, 12)
+    pts = [(t0, 9.3), (t0 + timedelta(hours=2), 9.4), (t0, 9.35)]
+    assert advisor.dedupe_readings(pts) == [(t0, 9.35), (t0 + timedelta(hours=2), 9.4)]
+    # no data source yet -> setup message names it
+    a = advisor.recommend({**ADV, "dkh_entity": ""}, [], _naoh(240))
+    assert a["state"] == "setup" and "dKH data source" in a["text"]

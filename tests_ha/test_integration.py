@@ -198,3 +198,34 @@ async def test_alk_advice_runs_when_ha_finishes_starting(hass, hass_ws_client):
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
     assert rt.advice.get("state"), rt.advice  # ran (no thread-safety error), produced advice
+
+
+async def test_dkh_source_from_sentinel_kh(hass, hass_ws_client):
+    """A Sentinel KH sensor is offered as a dKH source and used, timed by its test_time attribute."""
+    from homeassistant.helpers import entity_registry as er
+    kh = MockConfigEntry(domain="aquarino_kh", data={}, title="AquarinoKH", entry_id="KH1")
+    kh.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create("sensor", "aquarino_kh", "KH1_alkalinity_probe_mv",
+                                            config_entry=kh, suggested_object_id="aquarinokh_alkalinity_probe_mv")
+    hass.states.async_set("sensor.aquarinokh_alkalinity_probe_mv", "9.3",
+                          {"unit_of_measurement": "dKH", "test_time": "2026-12-04T12:00:26-05:00"})
+    entry = MockConfigEntry(domain=DOMAIN, data={}, title="Sentinel Controller")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "sentinel_controller/get"})
+    r = await ws.receive_json(); assert r["success"], r
+    srcs = r["result"]["dkh_sources"]
+    assert [s["id"] for s in srcs] == ["aquarino_kh:KH1:alkalinity_probe_mv"], srcs
+    assert srcs[0]["entity"] == "sensor.aquarinokh_alkalinity_probe_mv"
+    await ws.send_json({"id": 2, "type": "sentinel_controller/save", "section": "alk_advisor",
+                        "value": {"enabled": True, "dkh_source": srcs[0]["id"], "dkh_entity": "sensor.old",
+                                  "tank_volume": 100, "naoh_entity": "sensor.naoh", "naoh_g_per_l": 36}})
+    r = await ws.receive_json(); assert r["success"], r
+    await hass.async_block_till_done()
+    adv = hass.data[DOMAIN]["runtime"].advice
+    assert adv["source_entity"] == "sensor.aquarinokh_alkalinity_probe_mv", adv
+    assert "probe mV" in adv["source"] and adv["dkh"] == 9.3
+    assert adv["dkh_at"].startswith("2026-12-04T17:00:26"), adv["dkh_at"]
+    assert await hass.config_entries.async_unload(entry.entry_id)

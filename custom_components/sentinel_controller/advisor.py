@@ -25,9 +25,53 @@ MIN_TREND_SPAN_H = 48.0   # a trend needs readings spread over at least 2 days..
 MIN_TREND_POINTS = 4      # ...and at least 4 of them; short, noisy runs make wild slopes
 STEADY_SLOPE = 0.1        # dKH/day: below this the trend counts as flat
 
+# dKH data sources Sentinel Controller recognises by name. Each Sentinel KH (aquarino_kh) entry
+# offers these sensors; a source id is "aquarino_kh:<entry id>:<key>". Anything else is picked
+# as a plain sensor ("custom").
+SOURCE_CUSTOM = "custom"
+KNOWN_SOURCES: list[tuple[str, str, str]] = [
+    # (integration, sensor key, label)
+    ("aquarino_kh", "alkalinity_probe_mv", "Sentinel KH \u2014 calculated from probe mV"),
+    ("aquarino_kh", "alkalinity_average", "Sentinel KH \u2014 average of probe mV and Aquarino"),
+    ("aquarino_kh", "alkalinity", "Aquarino \u2014 device reading"),
+    ("aquarino_kh", "alkalinity_corrected", "Sentinel KH \u2014 CO2-corrected"),
+    ("aquarino_kh", "alkalinity_filtered", "Sentinel KH \u2014 filtered"),
+    ("aquarino_kh", "last_manual_test", "Kit tests logged in Sentinel KH"),
+]
+# Attributes that hold when a reading was actually taken (the sensor may publish it later).
+READING_TIME_ATTRS = ("test_time", "tested")
+
+
+def source_id(platform: str, entry_id: str, key: str) -> str:
+    return f"{platform}:{entry_id}:{key}"
+
+
+def parse_source(sid: str) -> tuple[str, str, str] | None:
+    """(platform, entry id, key) for a known source id, None for custom / empty."""
+    parts = str(sid or "").split(":", 2)
+    if len(parts) != 3 or not all(parts):
+        return None
+    if not any(p == parts[0] and k == parts[2] for p, k, _ in KNOWN_SOURCES):
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+def source_label(key: str) -> str:
+    return next((lbl for _, k, lbl in KNOWN_SOURCES if k == key), key)
+
+
+def dedupe_readings(points: list[tuple[datetime, float]]) -> list[tuple[datetime, float]]:
+    """One value per reading time (the last one seen), oldest first."""
+    by_t: dict[datetime, float] = {}
+    for t, v in points:
+        by_t[t] = v
+    return sorted(by_t.items())
+
+
 DEFAULTS: dict[str, Any] = {
     "enabled": False,
-    "dkh_entity": "",         # measured dKH
+    "dkh_source": "",         # "" or "custom" = dkh_entity; else a KNOWN_SOURCES id
+    "dkh_entity": "",         # measured dKH (custom source)
     "target_dkh": 8.0,
     "tolerance": 0.2,         # dKH either side of target that needs no change
     "correction_days": 3,     # spread a correction toward target over this many days
@@ -98,7 +142,7 @@ def recommend(cfg: dict, dkh: list[tuple[datetime, float]], naoh: list[tuple[dat
                            "tolerance": float(c["tolerance"]), "max_change_pct": float(c["max_change_pct"])}
     liters = tank_liters(c)
     g_per_l = float(c.get("naoh_g_per_l") or 0)
-    missing = [w for w, ok in (("dKH sensor", c.get("dkh_entity")), ("tank volume", liters > 0),
+    missing = [w for w, ok in (("dKH data source", c.get("dkh_entity")), ("tank volume", liters > 0),
                                ("NaOH container", c.get("naoh_entity")), ("NaOH strength", g_per_l > 0)) if not ok]
     if missing:
         out["text"] = "Set up: " + ", ".join(missing)

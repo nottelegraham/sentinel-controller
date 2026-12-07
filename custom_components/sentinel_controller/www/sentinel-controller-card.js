@@ -1,7 +1,7 @@
 /* Sentinel Controller card.
  * Control scheme follows the GHL ProfiLux 4 resource guide; look follows the Reef Ecosystem dashboard. */
 (() => {
-const VERSION = "0.2.22";
+const VERSION = "0.2.25";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -93,7 +93,7 @@ class SentinelControllerCard extends HTMLElement {
     sr.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.drawer) this._closeDrawer(); });
     try {
       const r = await this._hass.callWS({ type: "sentinel_controller/get" });
-      this.cfg = r.config; this.status = r.status; this.L = r.limits; this.running = r.version || "";
+      this.cfg = r.config; this.status = r.status; this.L = r.limits; this.running = r.version || ""; this.dkhSources = r.dkh_sources || [];
       try {
         const [ents, devs] = await Promise.all([this._hass.callWS({ type: "config/entity_registry/list" }), this._hass.callWS({ type: "config/device_registry/list" })]);
         const dn = {}; this.devInfo = {}; devs.forEach((d) => { dn[d.id] = d.name_by_user || d.name; this.devInfo[d.id] = { model: d.model || "", mfr: d.manufacturer || "" }; });
@@ -1228,7 +1228,7 @@ Object.assign(SentinelControllerCard.prototype, {
     if (!a.enabled) return head + `</div>`;
     return `${head}
         <div class="lbl">Measurement</div>
-        ${this.field("dKH sensor", this.ctl("select", f("dkh_entity"), a.dkh_entity, { options: opts(dkhEnts, "— choose —") }), "Any sensor or input_number that holds your measured dKH")}
+        ${this.alkSourceFields(a, f, opts(dkhEnts, "— choose —"))}
         ${this.field("Target", this.ctl("num", f("target_dkh"), a.target_dkh, { step: 0.1, min: 0, u: "dKH" }))}
         ${this.field("No change within", this.ctl("num", f("tolerance"), a.tolerance, { step: 0.05, min: 0, u: "± dKH" }), "When dKH is this close to target and steady, keep the dose")}
         ${this.field("Tank water volume", `${this.ctl("num", f("tank_volume"), a.tank_volume, { step: "any", min: 0 })}${this.ctl("seg", f("volume_unit"), a.volume_unit, { options: [["gal", "gal"], ["l", "L"]] })}`, "Net water in the whole system, sump included")}
@@ -1243,6 +1243,20 @@ Object.assign(SentinelControllerCard.prototype, {
         ${this.field("Largest change at once", this.ctl("num", f("max_change_pct"), a.max_change_pct, { step: 1, min: 1, max: 100, u: "%" }), "Bigger changes are cut to this and finished after the next test")}
         ${this.field("History used", this.ctl("num", f("window_days"), a.window_days, { step: 1, min: 1, max: 30, u: "days" }), "For the dKH trend and the daily dose")}
         ${this.field("Notify", this.ctl("bool", f("notify"), a.notify), "Sends to the 'Send to' list on the Alerts tab")}</div>`;
+  },
+  // Data source picker: Sentinel KH sensors found on this HA, or any other sensor.
+  alkSourceFields(a, f, entOpts) {
+    const srcs = this.dkhSources || [];
+    const cur = a.dkh_source || (a.dkh_entity ? "custom" : "");
+    const val = (s) => { const n = parseFloat(s.state); return isNaN(n) ? "" : ` · ${fmt(n, 2)} dKH`; };
+    const options = [["", "— choose —"], ...srcs.map((s) => [s.id, s.label + val(s)])];
+    if (cur && cur !== "custom" && !srcs.some((s) => s.id === cur)) options.push([cur, "Sentinel KH sensor not found"]);
+    options.push(["custom", "Another sensor…"]);
+    const hint = srcs.length ? "Where the measured dKH comes from. Sentinel KH readings are found automatically" : "Where the measured dKH comes from. Install Sentinel KH to pick its readings here";
+    const sel = srcs.find((s) => s.id === cur);
+    return `${this.field("Data source", this.ctl("select", f("dkh_source"), cur, { options, r: 1 }), hint)}
+      ${cur === "custom" ? this.field("dKH sensor", this.ctl("select", f("dkh_entity"), a.dkh_entity, { options: entOpts }), "Any sensor or input_number that holds your measured dKH") : ""}
+      ${sel ? `<p class="hint">Reads ${esc(sel.entity)}. The trend needs 2 days of readings from this source.</p>` : ""}`;
   },
   alkOverview() {
     if (!this.alkCfg().enabled) return "";
@@ -1282,6 +1296,7 @@ Object.assign(SentinelControllerCard.prototype, {
       <div class="r"><div class="ah ${head[0]}c">${this.icon(head[1])}<b>${esc(head[2])}</b></div>
         ${a.state === "no_data" ? `<p class="hint">${esc(a.text)}</p>` : `${dose}${this.alkChangeBar(a.change_pct, max)}${a.capped ? `<p class="hint">Limited to ${fmt(max, 0)}% — test again before changing more.</p>` : ""}`}
         <div class="kv">${this.icon("mdi:chart-line")}<span>${esc(trend)}${when ? ` · last test ${esc(when)}` : ""}</span></div>
+        ${a.source ? `<div class="kv">${this.icon("mdi:database-outline")}<span>dKH from ${esc(a.source)}</span></div>` : ""}
         <p class="hint">Change the doser yourself; Sentinel Controller only recommends.</p></div></div>`;
   },
 });

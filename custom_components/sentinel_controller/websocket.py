@@ -57,7 +57,7 @@ def ws_get(hass, connection, msg):
         connection.send_error(msg["id"], "not_loaded", "Sentinel Controller is not set up. Add it under Settings > Devices & services.")
         return
     connection.send_result(msg["id"], {"config": rt.ctl.config, "status": _status_json(rt.status), "limits": _limits(),
-                                       "version": CARD_VERSION})
+                                       "version": CARD_VERSION, "dkh_sources": rt.dkh_sources()})
 
 
 @websocket_api.require_admin
