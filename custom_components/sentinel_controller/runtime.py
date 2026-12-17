@@ -11,7 +11,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import RESEND_SECONDS, SIGNAL_UPDATE, STORE_CONFIG, STORE_RUNTIME, TICK_SECONDS
+from .const import RESEND_SECONDS, SIGNAL_CONTAINERS, SIGNAL_UPDATE, STORE_CONFIG, STORE_RUNTIME, TICK_SECONDS
 from . import logic
 from .logic import Controller, Input, merge_config
 from . import advisor
@@ -23,8 +23,25 @@ _LOGGER = logging.getLogger(__name__)
 SWITCHABLE = {"switch", "light", "fan", "input_boolean", "siren", "humidifier", "select"}
 CONFIG_SECTIONS = {
     "probes", "level_sensors", "timers", "illumination", "light_reduction", "feed_pauses", "maintenance",
-    "level_circuits", "logic", "channels", "reminders", "power_cut", "notify", "data_timeout_min", "data_source", "controllers", "source_kinds", "doser_sections", "doser_names", "outlet_names", "alk_advisor",
+    "level_circuits", "logic", "channels", "reminders", "power_cut", "notify", "data_timeout_min", "data_source", "controllers", "source_kinds", "doser_sections", "doser_names", "doser_containers", "outlet_names", "alk_advisor",
 }
+
+
+def clean_containers(value: dict) -> dict[str, float]:
+    """Container sizes in mL keyed by the pump's volume sensor; an empty or zero size is dropped."""
+    out: dict[str, float] = {}
+    for ent, ml in value.items():
+        if ml in (None, ""):
+            continue
+        try:
+            ml = float(ml)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"Container size for {ent} must be a number") from err
+        if ml < 0:
+            raise ValueError("Container size can't be negative")
+        if ml > 0 and str(ent).startswith("sensor."):
+            out[str(ent)] = round(ml, 1)
+    return out
 
 
 class Runtime:
@@ -94,6 +111,8 @@ class Runtime:
             raise ValueError(f"{section} must be a list")
         if isinstance(cur, dict) and not isinstance(value, dict):
             raise ValueError(f"{section} must be an object")
+        if section == "doser_containers":
+            value = clean_containers(value)
         new = dict(self.ctl.config)
         new[section] = value
         merged = merge_config(new)
@@ -106,6 +125,8 @@ class Runtime:
         await self.async_save_config()
         if section == "alk_advisor":
             await self.async_advise()
+        if section == "doser_containers":
+            async_dispatcher_send(self.hass, SIGNAL_CONTAINERS)
         self._tick()
 
     # ------------------------------------------------------------------ inputs

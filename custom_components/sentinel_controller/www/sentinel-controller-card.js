@@ -1,7 +1,7 @@
 /* Sentinel Controller card.
  * Control scheme follows the GHL ProfiLux 4 resource guide; look follows the Reef Ecosystem dashboard. */
 (() => {
-const VERSION = "0.2.26";
+const VERSION = "0.2.27";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -175,8 +175,25 @@ class SentinelControllerCard extends HTMLElement {
     return n || p.slug.replace(/_/g, " ");
   }
   pumpCard(d, p) {
-    return `<div class="card pump" data-live="pump:${esc(d.device_id)}:${p.n}"></div>`;
+    return `<button type="button" class="card pump" data-act="open" data-kind="pump" data-n="${esc(p.vol)}" aria-label="${esc(this.pumpName(d, p))}: set container size" data-live="pump:${esc(d.device_id)}:${p.n}"></button>`;
   }
+  // the pump whose container-volume (mL) sensor is e, with its doser
+  pumpByVol(e) {
+    for (const d of this.dosers()) { const p = d.pumps.find((x) => x.vol === e); if (p) return { d, p }; }
+    return null;
+  }
+  // what is in the pump's container now, in mL (null when unknown)
+  pumpMl(p) {
+    const S = this._hass.states; const raw = parseFloat(S[p.vol]?.state), unit = S[p.vol]?.attributes?.unit_of_measurement || "";
+    return isNaN(raw) ? null : /oz/i.test(unit) ? raw * 29.5735 : /^l$/i.test(unit) ? raw * 1000 : /gal/i.test(unit) ? raw * 3785.41 : raw;
+  }
+  // container level %: from the size set on the pump tile, else what the doser reports
+  pumpPct(p) {
+    const size = Number((this.cfg.doser_containers || {})[p.vol]); const ml = this.pumpMl(p);
+    if (size > 0) return ml == null ? NaN : (ml * 100) / size;
+    return parseFloat(this._hass.states[p.pct]?.state);
+  }
+  volTxt(ml) { return ml == null ? "—" : ml >= 1000 ? `${(ml / 1000).toFixed(2)} L` : `${Math.round(ml)} mL`; }
   // Doser heads grouped into sections: the user's section name per pump, else the doser's name.
   // Consecutive pumps with the same section share one heading (e.g. Doser 2.1 = 1–4, Maxi EXT = 5–6).
   doserGroups(d) {
@@ -213,10 +230,7 @@ class SentinelControllerCard extends HTMLElement {
   _pumpLive(devId, n) {
     const d = this.dosers().find((x) => x.device_id === devId); const p = d?.pumps.find((x) => x.n === Number(n)); if (!p) return "";
     const S = this._hass.states;
-    const pct = parseFloat(S[p.pct]?.state);
-    const raw = parseFloat(S[p.vol]?.state), unit = S[p.vol]?.attributes?.unit_of_measurement || "";
-    const ml = isNaN(raw) ? null : /oz/i.test(unit) ? raw * 29.5735 : /^l$/i.test(unit) ? raw * 1000 : /gal/i.test(unit) ? raw * 3785.41 : raw;
-    const vol = ml == null ? "—" : ml >= 1000 ? `${(ml / 1000).toFixed(2)} L` : `${Math.round(ml)} mL`;
+    const pct = this.pumpPct(p); const vol = this.volTxt(this.pumpMl(p));
     const lvl = isNaN(pct) ? 0 : Math.max(0, Math.min(100, pct));
     const fill = isNaN(pct) ? "#c9d4de" : pct < 15 ? "#d9312b" : pct < 30 ? "#e8a317" : PUMP_COLORS[(p.n - 1) % PUMP_COLORS.length];
     const day = this.doseDay(p.vol);
@@ -456,6 +470,7 @@ class SentinelControllerCard extends HTMLElement {
       case "pick": return this._set(["d", ds.path], ds.v, true);
       case "seg": { const v = ds.k === "num" ? Number(ds.v) : ds.v; return this._set(ds.d ? ["d", ds.d] : ["f", ds.f], v, true); }
       case "fn": { const f = FUNCS.find((x) => x.key === ds.key); D.draft.fn = { type: f.type, mode: f.mode || "", param: this._defaultParam(f.type) }; D.dirty = true; this._renderDrawer(); return this._schedulePreview(); }
+      case "fullnow": { const f = this.pumpByVol(D.draft.entity); const ml = f && this.pumpMl(f.p); if (ml != null) { D.draft.ml = Math.round(ml); D.dirty = true; this._renderDrawer(); } return; }
       case "lvlmode": { D.draft.mode = ds.mode; D.dirty = true; return this._renderDrawer(); }
       case "entry_add": { (D.draft.entries = D.draft.entries || []).push(D.draft.mode === "event" ? { on: "08:00", off: "" } : { on: "08:00", off: "20:00" }); D.dirty = true; return this._renderDrawer(); }
       case "entry_del": { D.draft.entries.splice(Number(ds.i), 1); D.dirty = true; return this._renderDrawer(); }
@@ -514,6 +529,14 @@ class SentinelControllerCard extends HTMLElement {
 
   // ------------------------------------------------------------------ drawer
   _openDrawer(kind, n) {
+    if (kind === "pump") {
+      if (!this.pumpByVol(n)) return;
+      const size = (this.cfg.doser_containers || {})[n];
+      this.drawer = { kind, sec: "doser_containers", idx: -1, draft: { entity: n, ml: size ?? "" }, dirty: false, isNew: false };
+      this.preview = null; this._renderDrawer();
+      setTimeout(() => this.shadowRoot.querySelector('.drawer input[data-d="ml"]')?.focus(), 50);
+      return;
+    }
     const secOf = { channel: "channels", probe: "probes", timer: "timers", light: "illumination", fp: "feed_pauses", mt: "maintenance", circuit: "level_circuits", lsensor: "level_sensors", gate: "logic", reminder: "reminders" }[kind];
     let draft, idx, isNew = false;
     if (kind === "probe") {
@@ -546,6 +569,17 @@ class SentinelControllerCard extends HTMLElement {
   async _saveDrawer() {
     const D = this.drawer; const err = this._validate(D);
     if (err) return this._toast(err, true);
+    if (D.kind === "pump") {
+      const c = { ...(this.cfg.doser_containers || {}) }; const v = Number(D.draft.ml);
+      if (v > 0) c[D.draft.entity] = v; else delete c[D.draft.entity];
+      try {
+        const r = await this._hass.callWS({ type: "sentinel_controller/save", section: D.sec, value: c });
+        this.cfg = r.config; this.status = r.status; this.drawer = null;
+        this.shadowRoot.querySelector(".drawer-wrap")?.remove();
+        this._toast("Saved"); this._render();
+      } catch (e) { this._toast(`Not saved: ${e.message || e}`, true); }
+      return;
+    }
     const list = clone(this.cfg[D.sec]);
     const item = clone(D.draft); const holds = item._holds; delete item._holds;
     if (D.kind === "probe" && D.idx < 0) list.push(item); else list[D.idx] = item;
@@ -588,6 +622,7 @@ class SentinelControllerCard extends HTMLElement {
   }
   _validate(D) {
     const d = D.draft;
+    if (D.kind === "pump" && d.ml !== "" && !(Number(d.ml) >= 0)) return "Container size can't be negative.";
     if (D.kind === "channel") {
       if (!d.entity) return "Choose the device this outlet switches.";
       const dup = this.cfg.channels.find((c) => c.n !== d.n && c.entity === d.entity);
@@ -629,10 +664,10 @@ class SentinelControllerCard extends HTMLElement {
 
   _renderDrawer() {
     const D = this.drawer; if (!D) return;
-    const kindLabel = { channel: "Outlet", probe: "Probe", timer: "Schedule", light: "Light schedule", fp: "Feed pause", mt: "Maintenance", circuit: "Water · circuit", lsensor: "Water · sensor", gate: "Logic gate", reminder: "Reminder" }[D.kind];
-    const title = { channel: D.draft.name || `Outlet ${D.draft.n}`, probe: D.draft.name || (D.isNew ? "New probe" : D.draft.id), timer: D.draft.name || `Timer ${D.draft.n}`, light: D.draft.name || `Light ${D.draft.n}`, fp: D.draft.name || `Feed pause ${D.draft.n}`, mt: D.draft.name || `Maintenance ${D.draft.n}`, circuit: D.draft.name || `Circuit ${D.draft.n}`, lsensor: D.draft.name || `Sensor ${D.draft.n}`, gate: D.draft.name || `Gate ${D.draft.n}`, reminder: D.draft.text || `Reminder ${D.draft.n}` }[D.kind];
+    const kindLabel = { channel: "Outlet", probe: "Probe", timer: "Schedule", light: "Light schedule", fp: "Feed pause", mt: "Maintenance", circuit: "Water · circuit", lsensor: "Water · sensor", gate: "Logic gate", reminder: "Reminder", pump: "Doser pump" }[D.kind];
+    const title = { channel: D.draft.name || `Outlet ${D.draft.n}`, probe: D.draft.name || (D.isNew ? "New probe" : D.draft.id), timer: D.draft.name || `Timer ${D.draft.n}`, light: D.draft.name || `Light ${D.draft.n}`, fp: D.draft.name || `Feed pause ${D.draft.n}`, mt: D.draft.name || `Maintenance ${D.draft.n}`, circuit: D.draft.name || `Circuit ${D.draft.n}`, lsensor: D.draft.name || `Sensor ${D.draft.n}`, gate: D.draft.name || `Gate ${D.draft.n}`, reminder: D.draft.text || `Reminder ${D.draft.n}`, pump: this._pumpTitle(D.draft.entity) }[D.kind];
     const body = this["d_" + D.kind].call(this, D.draft);
-    const canRemove = !D.isNew && !["fp", "mt"].includes(D.kind);
+    const canRemove = !D.isNew && !["fp", "mt", "pump"].includes(D.kind);
     const html = `<div class="scrim"></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <header><div><small>${esc(kindLabel)}${D.isNew ? " · new" : ""}</small><h2>${esc(title)}</h2></div>
       <button type="button" class="x" data-act="close" aria-label="Close">${this.icon("mdi:close")}</button></header>
@@ -650,6 +685,19 @@ class SentinelControllerCard extends HTMLElement {
   }
 
   // ---- drawer bodies
+  _pumpTitle(e) { const f = this.pumpByVol(e); return f ? `Pump ${f.p.n} · ${this.pumpName(f.d, f.p)}` : this.ename(e); }
+  d_pump(d) {
+    const f = this.pumpByVol(d.entity); const ml = f ? this.pumpMl(f.p) : null; const size = Number(d.ml);
+    const lvl = ml != null && size > 0 ? Math.round((ml * 100) / size) : null;
+    const doser = f ? parseFloat(this._hass.states[f.p.pct]?.state) : NaN;
+    const num = Object.keys(this._hass.states).find((x) => x.startsWith("number.") && this._hass.states[x]?.attributes?.volume_entity === d.entity);
+    return `${this.field("Container size", this.ctl("num", this.d("ml"), d.ml, { step: 1, min: 0, u: "mL", r: 1 }), "What the container holds when it is full")}
+      <div class="lbl">In the container now</div>
+      <p class="pnow"><b>${this.volTxt(ml)}</b>${lvl != null ? ` <span class="muted">→</span> <b>${lvl}%</b> full` : ""}</p>
+      ${lvl != null && lvl > 100 ? `<p class="hint warnc">That is more than the container size. Check the number.</p>` : ""}
+      ${ml != null ? this.btn("fullnow", `It's full now: use ${this.volTxt(ml)}`, {}, "ghost sm", "mdi:cup-water") : ""}
+      <p class="hint">Leave it empty to use the level the doser reports${isNaN(doser) ? "" : ` (${Math.round(doser)}% now)`}.${num ? ` Saved in Home Assistant as ${esc(num)}, so automations and other dashboards can use the same size.` : " Once saved, Home Assistant gets a container-size number for this pump that automations and other dashboards can use."}</p>`;
+  }
   d_channel(d) {
     const fsel = funcOf(d.fn);
     const tiles = FUNCS.map((f) => `<button type="button" class="ftile ${f.key === fsel.key ? "on" : ""}" aria-pressed="${f.key === fsel.key}" data-act="fn" data-key="${f.key}">${this.icon(f.icon)}<b>${esc(f.label)}</b><small>${esc(f.desc)}</small></button>`).join("");
@@ -1128,7 +1176,7 @@ class SentinelControllerCard extends HTMLElement {
     const ds = this.dosers();
     if (!ds.length) return this.empty("mdi:beaker-outline", "No dosers found", "Dosers appear here automatically when their pumps are in Home Assistant (for example through your GHL bridge).");
     return this.doserSections(ds)
-      + `<p class="hint">Container level and volume come from the doser; mL/day is what left each container in the last 24 hours. Colors: red under 15 %, amber under 30 %. Section names are set on the Setup tab. Dosing schedules and calibration stay on the doser.</p>`;
+      + `<p class="hint">Container level and volume come from the doser; mL/day is what left each container in the last 24 hours. Tap a pump to set its container size. Colors: red under 15 %, amber under 30 %. Section names are set on the Setup tab. Dosing schedules and calibration stay on the doser.</p>`;
   }
   p_logic() {
     const gs = this.cfg.logic.filter((g) => this.gateUsed(g)), ng = this.nextFree("logic", (g) => this.gateUsed(g));
@@ -1418,6 +1466,7 @@ details .fld{border-top:1px solid var(--offb)}details .picker{margin:6px 0}
 .checks{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.srcs{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}.src{display:flex;flex-direction:column;gap:6px;align-items:flex-start}.srow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.kindsel{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx)}.onames{display:flex;flex-direction:column;gap:6px;margin:0 0 6px 28px;width:calc(100% - 28px);max-width:560px}.oname{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:8px;align-items:center}.oname .chk{background:var(--card);border:1px solid var(--bd);font-size:13px;padding:4px 8px;min-width:0}.oname .chk span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.oname .chk.solo{color:var(--sec)}.oname input[type=text]{width:100%;min-width:0;box-sizing:border-box}
 .checks.sub{margin:0 0 4px 28px}.checks.sub .chk{background:var(--card);border:1px solid var(--bd);font-size:13px;padding:4px 8px}.chk{display:flex;align-items:center;gap:6px;background:var(--offb);border-radius:8px;padding:6px 10px;cursor:pointer}
 .pump{display:flex;gap:10px;padding:14px;align-items:center}
+.pnow{margin:2px 0 10px;font-size:15px}
 .tank{width:40px;height:78px;border:2px solid #b9c7d4;border-top-width:5px;border-radius:3px 3px 7px 7px;position:relative;overflow:hidden;background:#f4f7fa;flex:none}
 .tank i{position:absolute;left:0;right:0;bottom:0;opacity:.85;transition:height .6s}
 .pinfo{flex:1;min-width:0}.phead{display:flex;justify-content:space-between;gap:6px;font-size:10px;font-weight:700;color:#8aa0b2}
