@@ -33,11 +33,18 @@ KNOWN_SOURCES: list[tuple[str, str, str]] = [
     # (integration, sensor key, label)
     ("aquarino_kh", "alkalinity_probe_mv", "Sentinel KH \u2014 calculated from probe mV"),
     ("aquarino_kh", "alkalinity_average", "Sentinel KH \u2014 average of probe mV and Aquarino"),
-    ("aquarino_kh", "alkalinity", "Aquarino \u2014 device reading"),
+    ("aquarino_kh", "alkalinity", "Sentinel KH \u2014 default KH (same value as the dashboards)"),
     ("aquarino_kh", "alkalinity_corrected", "Sentinel KH \u2014 CO2-corrected"),
     ("aquarino_kh", "alkalinity_filtered", "Sentinel KH \u2014 filtered"),
     ("aquarino_kh", "last_manual_test", "Kit tests logged in Sentinel KH"),
 ]
+# Dec 16 2026: Sentinel KH's main sensor is the one KH value every dashboard shows (the averaged
+# default KH). A Sentinel KH source always resolves to it, so Sentinel Controller can never show a
+# different KH from the wall tablet. Only these keys are offered in the picker; the other keys stay
+# valid so older saved settings still load and are mapped to the default.
+PICKER_KEYS = ("alkalinity", "last_manual_test")
+DEFAULT_KH_KEY = "alkalinity"
+
 # Attributes that hold when a reading was actually taken (the sensor may publish it later).
 READING_TIME_ATTRS = ("test_time", "tested")
 
@@ -56,7 +63,15 @@ def parse_source(sid: str) -> tuple[str, str, str] | None:
     return parts[0], parts[1], parts[2]
 
 
+def effective_key(platform: str, key: str) -> str:
+    """The sensor key actually read: every Sentinel KH source except the kit-test log is the default KH."""
+    if platform == "aquarino_kh" and key not in PICKER_KEYS:
+        return DEFAULT_KH_KEY
+    return key
+
+
 def source_label(key: str) -> str:
+    key = effective_key("aquarino_kh", key)
     return next((lbl for _, k, lbl in KNOWN_SOURCES if k == key), key)
 
 

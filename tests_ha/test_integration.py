@@ -205,9 +205,9 @@ async def test_dkh_source_from_sentinel_kh(hass, hass_ws_client):
     from homeassistant.helpers import entity_registry as er
     kh = MockConfigEntry(domain="aquarino_kh", data={}, title="AquarinoKH", entry_id="KH1")
     kh.add_to_hass(hass)
-    er.async_get(hass).async_get_or_create("sensor", "aquarino_kh", "KH1_alkalinity_probe_mv",
-                                            config_entry=kh, suggested_object_id="aquarinokh_alkalinity_probe_mv")
-    hass.states.async_set("sensor.aquarinokh_alkalinity_probe_mv", "9.3",
+    er.async_get(hass).async_get_or_create("sensor", "aquarino_kh", "KH1_alkalinity",
+                                            config_entry=kh, suggested_object_id="aquarinokh_alkalinity")
+    hass.states.async_set("sensor.aquarinokh_alkalinity", "9.3",
                           {"unit_of_measurement": "dKH", "test_time": "2026-12-04T12:00:26-05:00"})
     entry = MockConfigEntry(domain=DOMAIN, data={}, title="Sentinel Controller")
     entry.add_to_hass(hass)
@@ -217,15 +217,23 @@ async def test_dkh_source_from_sentinel_kh(hass, hass_ws_client):
     await ws.send_json({"id": 1, "type": "sentinel_controller/get"})
     r = await ws.receive_json(); assert r["success"], r
     srcs = r["result"]["dkh_sources"]
-    assert [s["id"] for s in srcs] == ["aquarino_kh:KH1:alkalinity_probe_mv"], srcs
-    assert srcs[0]["entity"] == "sensor.aquarinokh_alkalinity_probe_mv"
+    assert [s["id"] for s in srcs] == ["aquarino_kh:KH1:alkalinity"], srcs
+    assert srcs[0]["entity"] == "sensor.aquarinokh_alkalinity"
     await ws.send_json({"id": 2, "type": "sentinel_controller/save", "section": "alk_advisor",
                         "value": {"enabled": True, "dkh_source": srcs[0]["id"], "dkh_entity": "sensor.old",
                                   "tank_volume": 100, "naoh_entity": "sensor.naoh", "naoh_g_per_l": 36}})
     r = await ws.receive_json(); assert r["success"], r
     await hass.async_block_till_done()
     adv = hass.data[DOMAIN]["runtime"].advice
-    assert adv["source_entity"] == "sensor.aquarinokh_alkalinity_probe_mv", adv
-    assert "probe mV" in adv["source"] and adv["dkh"] == 9.3
+    assert adv["source_entity"] == "sensor.aquarinokh_alkalinity", adv
+    assert "default KH" in adv["source"] and adv["dkh"] == 9.3
     assert adv["dkh_at"].startswith("2026-12-04T17:00:26"), adv["dkh_at"]
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_older_sentinel_kh_choice_reads_the_default_kh(hass, hass_ws_client):
+    """A saved 'average of probe mV and Aquarino' choice now reads the same KH as the dashboards."""
+    from custom_components.sentinel_controller import advisor
+    assert advisor.effective_key("aquarino_kh", "alkalinity_average") == "alkalinity"
+    assert advisor.effective_key("aquarino_kh", "last_manual_test") == "last_manual_test"
+    assert advisor.effective_key("other", "alkalinity_average") == "alkalinity_average"

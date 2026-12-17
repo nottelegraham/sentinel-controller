@@ -276,6 +276,8 @@ class Runtime:
         entries = {plat: self.hass.config_entries.async_entries(plat) for plat, _k, _l in advisor.KNOWN_SOURCES}
         out = []
         for plat, key, lbl in advisor.KNOWN_SOURCES:
+            if plat == "aquarino_kh" and key not in advisor.PICKER_KEYS:
+                continue
             plat_entries = entries.get(plat, [])
             for e in plat_entries:
                 ent = reg.async_get_entity_id("sensor", plat, f"{e.entry_id}_{key}")
@@ -296,6 +298,7 @@ class Runtime:
             return ent, (st.attributes.get("friendly_name") if st else "") or ent
         from homeassistant.helpers import entity_registry as er
         plat, entry_id, key = parsed
+        key = advisor.effective_key(plat, key)
         ent = er.async_get(self.hass).async_get_entity_id("sensor", plat, f"{entry_id}_{key}") or ""
         return ent, advisor.source_label(key)
 
@@ -308,6 +311,11 @@ class Runtime:
             return
         start = dt_util.now() - timedelta(days=max(1, float(cfg.get("window_days") or 7)))
         try:
+            parsed = advisor.parse_source(cfg.get("dkh_source", ""))
+            if parsed and advisor.effective_key(parsed[0], parsed[2]) != parsed[2]:   # an older choice: move it to the default KH
+                new_id = advisor.source_id(parsed[0], parsed[1], advisor.effective_key(parsed[0], parsed[2]))
+                self.ctl.config.setdefault("alk_advisor", {})["dkh_source"] = new_id
+                cfg = {**cfg, "dkh_source": new_id}
             dkh_ent, dkh_label = self.resolve_dkh(cfg)
             cfg = {**cfg, "dkh_entity": dkh_ent}
             dkh = await self._history(dkh_ent, start, readings=True)
