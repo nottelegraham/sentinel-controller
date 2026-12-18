@@ -266,3 +266,13 @@ def test_glue_runs_simulates_and_survives_a_restart(tmp_path):
     assert float(rows[1]["dose_after_ml_day"]) > float(rows[1]["dose_before_ml_day"]) and rows[1]["manual"] == "1"
     assert list(rows[0].keys()) == ac.LOG_FIELDS and len(rows) == 4          # learning, raise, raise (target 7.9), blocked (live)
     assert [e["changed"] for e in c.public()["log"]] and all(e["changed"] for e in c.public()["log"])
+
+
+def test_learning_shows_preview():
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+    readings = [(now - timedelta(hours=6 * i), 7.4 - 0.005 * (i % 4)) for i in range(16)][::-1]
+    st = {"doses_per_day": 24, "ml_per_dose": 1.6, "last_change": None, "history": [], "learn_until": now + timedelta(days=3)}
+    out = dc.decide({"target_dkh": 8.0, "tank_volume": 100, "volume_unit": "gal", "naoh_g_per_l": 36}, st, readings, now)
+    assert out["state"] == "learning" and out["dose_new"] == out["dose_now"] and not out["changed"]
+    assert out["preview"]["dose_new"] > out["dose_now"]          # KH is below target: the preview raises

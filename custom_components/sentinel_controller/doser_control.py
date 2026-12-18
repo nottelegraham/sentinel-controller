@@ -210,13 +210,28 @@ def decide(cfg: dict, state: dict, readings: list[tuple[datetime, float]], now: 
     if recent < int(c["min_runs_24h"]):
         return hold("blocked", f"Only {recent} dKH update(s) in the last day: dose held at {now_ml:.1f} mL/day")
 
+    def preview() -> dict[str, Any]:
+        """What the controller would do if it were live today, assuming the current dose ran all week. Never applied."""
+        fit = fit_loss(c, readings, [(now - timedelta(days=14), now_ml)], now)
+        if fit is None:
+            return {}
+        tgt = float(c["target_dkh"])
+        star = max(0.0, (fit["loss_dkh_day"] + (tgt - fit["kh_now"]) / max(1.0, float(c["control_days"]))) / g)
+        cap = now_ml * float(c["max_step_pct"]) / 100.0
+        new = min(max(star, now_ml - cap), now_ml + cap)
+        d2, p2 = _split(new, doses, float(c["dose_step_ml"]))
+        shown = d2 * p2
+        return {"kh_now": fit["kh_now"], "loss_dkh_day": fit["loss_dkh_day"], "dose_star": star, "dose_new": shown,
+                "doses_per_day": d2, "ml_per_dose": p2, "change_pct": (shown - now_ml) / now_ml * 100.0 if now_ml else 0.0}
+
     learn_until = state.get("learn_until")
     if learn_until and now < learn_until:
         return hold("learning", f"Learning: its own dose history must cover the averaging window first (first change after "
-                                f"{learn_until.strftime('%b %d %H:%M')})")
+                                f"{learn_until.strftime('%b %d %H:%M')})", preview=preview(), learn_until=learn_until.isoformat())
     fit = fit_loss(c, readings, state["history"], now)
     if fit is None:
-        return hold("learning", "Learning: needs about 2 days of dKH readings and dose history before the first change")
+        return hold("learning", "Learning: needs about 2 days of dKH readings and dose history before the first change",
+                    preview=preview())
     out.update(kh_now=fit["kh_now"], loss_dkh_day=fit["loss_dkh_day"], fit_n=fit["n"], fit_span_h=fit["span_h"],
                fit_sd=fit["resid_sd"])
 

@@ -1,7 +1,7 @@
 /* Sentinel Controller card.
  * Control scheme follows the GHL ProfiLux 4 resource guide; look follows the Reef Ecosystem dashboard. */
 (() => {
-const VERSION = "0.3.1";
+const VERSION = "0.3.2";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -1395,10 +1395,14 @@ Object.assign(SentinelControllerCard.prototype, {
     const label = { raise: "Raise NaOH", lower: "Lower NaOH", hold: "Keep NaOH as is", blocked: "Dose held", learning: "Learning", setup: "Needs setup" }[d.state] || "Waiting for the first decision";
     const when = d.at ? new Date(d.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
     const kv = (icon, t) => `<div class="kv">${this.icon(icon)}<span>${t}</span></div>`;
+    const pv = d.preview || {}, khn = d.kh_now ?? pv.kh_now, ls = d.loss_dkh_day ?? pv.loss_dkh_day;
+    const lu = d.learn_until ? new Date(d.learn_until).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
     return `<div class="r"><div class="ah ${tone}c">${this.icon("mdi:beaker-plus-outline")}<b>${esc(label)}</b></div>
       ${dose.ml_day == null ? "" : `<div class="dose"><span class="muted">NaOH</span><b>${fmt(dose.ml_day, 1)}</b><span class="muted">mL/day</span><span class="chip info">${esc(dose.doses_per_day)} × ${fmt(dose.ml_per_dose, 1)} mL</span></div>`}
       ${d.text ? `<p class="hint">${esc(d.text)}</p>` : ""}
-      ${d.kh_avg == null ? "" : kv("mdi:chart-line", `Average ${fmt(d.kh_avg, 2)} dKH${d.kh_now == null ? "" : ` · true now ≈ ${fmt(d.kh_now, 2)}`}${d.loss_dkh_day == null ? "" : ` · tank uses ${fmt(d.loss_dkh_day, 2)} dKH/day net`}`)}
+      ${pv.dose_new == null ? "" : `<div class="kv">${this.icon("mdi:eye-outline")}<span><b>If it were live today</b>: ${pv.dose_new > (d.dose_now || 0) + 0.05 ? "raise" : pv.dose_new < (d.dose_now || 0) - 0.05 ? "lower" : "keep"} NaOH ${fmt(d.dose_now, 1)} → <b>${fmt(pv.dose_new, 1)}</b> mL/day (${esc(pv.doses_per_day)} × ${fmt(pv.ml_per_dose, 1)} mL, ${pv.change_pct >= 0 ? "+" : ""}${fmt(pv.change_pct, 0)}%)</span></div><p class="hint">Preview only, assuming ${fmt(d.dose_now, 1)} mL/day all week. Nothing is applied until learning ends${lu ? ` (${esc(lu)})` : ""}.</p>`}
+      ${d.kh_avg == null ? "" : kv("mdi:chart-line", `Average ${fmt(d.kh_avg, 2)} dKH${khn == null ? "" : ` · true now ≈ ${fmt(khn, 2)}`}${ls == null ? "" : ` · tank uses ${fmt(ls, 2)} dKH/day net`}`)}
+      ${kv("mdi:calendar-clock", `Decides daily at ${esc(this.cfg.alk_control?.decide_at || "07:00")} · dose changes at most every ${fmt((this.cfg.alk_control?.min_hours_between_changes ?? 68) / 24, 1)} days`)}
       ${d.target == null ? "" : kv("mdi:target", `Target ${fmt(d.target, 2)} dKH · from Alkalinity advice settings`)}
       ${when ? kv("mdi:clock-outline", `Last decision ${esc(when)}`) : ""}
       ${(c.log || []).length ? `<div class="kv">${this.icon("mdi:history")}<span><b>Recent dose changes</b></span></div>${[...c.log].reverse().map((e) => `<div class="kv"><span>${esc(new Date(e.at).toLocaleDateString([], { month: "short", day: "numeric" }))}</span><span>${fmt(e.dose_before, 1)} → <b>${fmt(e.dose, 1)}</b> mL/day</span><span class="muted">avg ${e.kh_avg == null ? "—" : fmt(e.kh_avg, 2)} → target ${e.target == null ? "—" : fmt(e.target, 2)}</span></div>`).join("")}` : ""}
