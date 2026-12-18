@@ -1,7 +1,7 @@
 /* Sentinel Controller card.
  * Control scheme follows the GHL ProfiLux 4 resource guide; look follows the Reef Ecosystem dashboard. */
 (() => {
-const VERSION = "0.3.2";
+const VERSION = "0.3.3";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -1372,7 +1372,7 @@ Object.assign(SentinelControllerCard.prototype, {
         ${this.field("Volume per dose", this.ctl("num", f("ml_per_dose"), a.ml_per_dose, { step: 0.1, min: 0, u: "mL" }), "Takes effect when the simulation is reset")}
         ${this.field("Smallest dose step", this.ctl("num", f("dose_step_ml"), a.dose_step_ml, { step: 0.05, min: 0.01, u: "mL" }), "The doser's resolution")}
         <div class="lbl">Limits</div>
-        ${this.field("Reach target over", this.ctl("num", f("control_days"), a.control_days, { step: 1, min: 1, u: "days" }), "Slower than the advice setting: the dose is changed every 3 days")}
+        ${this.field("Reach target over", this.ctl("num", f("control_days"), a.control_days, { step: 1, min: 1, u: "days" }), "How long to take to close a gap to the target: 28 days = 4 weeks, slow and steady")}
         ${this.field("Largest change at once", this.ctl("num", f("max_step_pct"), a.max_step_pct, { step: 1, min: 1, max: 100, u: "%" }))}
         ${this.field("Wait between changes", this.ctl("num", f("min_hours_between_changes"), a.min_hours_between_changes, { step: 1, min: 0, u: "h" }), "68 h = a change every 3 days. Readings are still checked every day")}
         ${this.field("NaOH may add at most", this.ctl("num", f("max_dkh_per_day"), a.max_dkh_per_day, { step: 0.05, min: 0.05, u: "dKH/day" }), "A hard ceiling on the dose")}

@@ -51,7 +51,7 @@ DEFAULTS: dict[str, Any] = {
     "mode": "off",              # off | simulate | live (live is not wired up yet)
     "decide_at": "07:00",       # daily decision time (local), after the 06:00 Aquarino run
     "avg_window_days": 3.0,     # the averaged dKH is a mean over this many days
-    "control_days": 5.0,         # close a gap to target over this many days (slower than the advisor: the dose changes every 3 days)
+    "control_days": 28.0,        # close a gap to target over this many days: slow and steady (4 calendar weeks)
     "min_hours_between_changes": 68.0,   # 3 days, so every decision sees a full averaging window of readings made after the last change
     "max_data_age_h": 8.0,      # newest reading older than this: hold
     "min_runs_24h": 2,          # fewer accepted runs in the last day: hold
