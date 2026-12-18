@@ -237,3 +237,22 @@ async def test_older_sentinel_kh_choice_reads_the_default_kh(hass, hass_ws_clien
     assert advisor.effective_key("aquarino_kh", "alkalinity_average") == "alkalinity"
     assert advisor.effective_key("aquarino_kh", "last_manual_test") == "last_manual_test"
     assert advisor.effective_key("other", "alkalinity_average") == "alkalinity_average"
+
+
+async def test_naoh_dose_control_simulated(hass, hass_ws_client):
+    entry = MockConfigEntry(domain=DOMAIN, data={}, title="Sentinel Controller")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "sentinel_controller/save", "section": "alk_control", "value": {"mode": "simulate"}})
+    r = await ws.receive_json(); assert r["success"], r
+    await ws.send_json({"id": 2, "type": "sentinel_controller/action", "action": "alk_control_run"})
+    r = await ws.receive_json(); assert r["success"], r
+    ctl = r["result"]["status"]["alk_control"]
+    assert ctl["mode"] == "simulate" and ctl["decision"]["state"] in ("setup", "blocked", "learning")
+    assert ctl["dose"]["ml_day"] > 0                      # the simulated doser starts at the settings' dose
+    await ws.send_json({"id": 3, "type": "sentinel_controller/action", "action": "alk_control_reset"})
+    r = await ws.receive_json(); assert r["success"], r
+    await hass.services.async_call(DOMAIN, "alk_control_run", {}, blocking=True)
+    assert hass.states.get("sensor.sentinel_controller_naoh_dose_control") is not None

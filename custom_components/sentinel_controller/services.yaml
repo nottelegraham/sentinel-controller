@@ -29,3 +29,5 @@ channel_manual:
   fields:
     n: {required: true, selector: {number: {min: 1, max: 48}}}
     value: {required: true, selector: {boolean: {}}}
+alk_control_run:
+alk_control_reset:

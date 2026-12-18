@@ -1,7 +1,7 @@
 /* Sentinel Controller card.
  * Control scheme follows the GHL ProfiLux 4 resource guide; look follows the Reef Ecosystem dashboard. */
 (() => {
-const VERSION = "0.2.26";
+const VERSION = "0.3.0";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const WD = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -468,6 +468,8 @@ class SentinelControllerCard extends HTMLElement {
       case "form_revert": { delete this.forms[ds.form]; return this._render(); }
       case "fp": return run(ds.on === "1" ? "stop_feed_pause" : "start_feed_pause", ds.n);
       case "mt": return run(ds.on === "1" ? "stop_maintenance" : "start_maintenance", ds.n);
+      case "alkctl_run": return run("alk_control_run");
+      case "alkctl_reset": return run("alk_control_reset");
       case "wc": {
         if (ds.on !== "1" && !confirm("Start a water change now? The drain pump starts.")) return;
         return run(ds.on === "1" ? "stop_water_change" : "start_water_change", ds.n);
@@ -916,6 +918,7 @@ class SentinelControllerCard extends HTMLElement {
       case "ch": return this._chState(this.item("channels", a));
       case "probe": { const p = this.probe(a); return p ? this._probeLive(p) : ""; }
       case "alk": return this.alkLive();
+      case "alkctl": return this.alkCtlLive();
       case "fp": return this._fpLive(this.item("feed_pauses", a));
       case "mt": return this._mtLive(this.item("maintenance", a));
       case "lvl": return this._lvlLive(this.item("level_circuits", a));
@@ -1032,6 +1035,7 @@ class SentinelControllerCard extends HTMLElement {
       ${this.sec("Probes", this.btn("goto", "Manage", { to: "probes" }, "link"))}
       <div class="grid g4">${probes || this.empty("mdi:thermometer-plus", "No probes yet", "Add temperature and pH from any controller — GHL, HYDROS, Apex.", this.btn("goto", "Add a probe", { to: "probes", kind: "probe", n: "new" }, "primary"))}</div>
       ${this.alkOverview()}
+      ${this.alkCtlOverview()}
       ${this.sec("Feed & maintenance", M ? `<span class="sbtns">${this.btn("goto", "Edit pauses", { to: "modes" }, "link")}${this.btn("ovmanage", "Done", {}, "primary sm")}</span>` : this.btn("ovmanage", "Manage", {}, "link"))}
       ${M ? `<p class="hint">Tick the pauses to show on Overview.</p>` : ""}
       <div class="grid g4">${modes || `<p class="hint">No pauses on Overview. Tap Manage to pick some.</p>`}</div>
@@ -1201,6 +1205,7 @@ class SentinelControllerCard extends HTMLElement {
           <label><span>Name</span>${this.ctl("text", this.f("setup", `doser_names.${d.device_id}.${p.n}`), ((F.doser_names || {})[d.device_id] || {})[p.n] || "", { ph: this.autoPumpName(d, p) })}</label>
           <label><span>Section</span>${this.ctl("text", this.f("setup", `doser_sections.${d.device_id}.${p.n}`), ((F.doser_sections || {})[d.device_id] || {})[p.n] || "", { ph: d.name })}</label></div>`).join("")).join("")}</div></div>` : ""}
       ${this.alkSetup()}
+      ${this.alkCtlSetup()}
       ${this.sec("Data")}<div class="card pad form">
         ${this.field("Default status sensor", this.ctl("select", this.f("setup", "data_source.entity"), ds.entity, { options: ents(["sensor", "binary_sensor"]) }), "Probes without their own status sensor use this one")}
         ${this.field("OK when state is", this.ctl("text", this.f("setup", "data_source.ok_states"), ds.ok_states, { ph: "Connected" }))}
@@ -1298,6 +1303,59 @@ Object.assign(SentinelControllerCard.prototype, {
         <div class="kv">${this.icon("mdi:chart-line")}<span>${esc(trend)}${when ? ` · last test ${esc(when)}` : ""}</span></div>
         ${a.source ? `<div class="kv">${this.icon("mdi:database-outline")}<span>dKH from ${esc(a.source)}</span></div>` : ""}
         <p class="hint">Change the doser yourself; Sentinel Controller only recommends.</p></div></div>`;
+  },
+});
+
+// ---------------------------------------------------------------- NaOH dose control (simulated doser)
+Object.assign(SentinelControllerCard.prototype, {
+  ctlCfg() { return { ...((this.L && this.L.alk_control_defaults) || {}), ...(this.cfg.alk_control || {}) }; },
+  alkCtlSetup() {
+    if (!this.alkCfg().enabled) return "";
+    const F = this.form("alkctl", ["alk_control"]);
+    F.alk_control = { ...((this.L && this.L.alk_control_defaults) || {}), ...(F.alk_control || {}) };
+    const a = F.alk_control, f = (k) => this.f("alkctl", `alk_control.${k}`);
+    const head = `${this.sec("NaOH dose control")}<div class="card pad form">${this.formBar("alkctl")}
+        ${this.field("Mode", this.ctl("seg", f("mode"), a.mode === "live" ? "simulate" : a.mode, { options: [["off", "Off"], ["simulate", "Simulated"]], r: 1 }), "Works out the NaOH dose that brings the averaged dKH to the Target set in Alkalinity advice above (change it there and the controller follows at its next daily check). Simulated: the dose is only tracked here; nothing is sent to the doser yet")}`;
+    if (a.mode === "off") return head + `</div>`;
+    return `${head}
+        ${this.field("Decide at", this.ctl("time", f("decide_at"), a.decide_at), "After the 6 am Aquarino run")}
+        <div class="lbl">The doser's setting today (where the simulation starts)</div>
+        ${this.field("Doses per day", this.ctl("num", f("doses_per_day"), a.doses_per_day, { step: 1, min: 1, max: 48 }))}
+        ${this.field("Volume per dose", this.ctl("num", f("ml_per_dose"), a.ml_per_dose, { step: 0.1, min: 0, u: "mL" }), "Takes effect when the simulation is reset")}
+        ${this.field("Smallest dose step", this.ctl("num", f("dose_step_ml"), a.dose_step_ml, { step: 0.05, min: 0.01, u: "mL" }), "The doser's resolution")}
+        <div class="lbl">Limits</div>
+        ${this.field("Reach target over", this.ctl("num", f("control_days"), a.control_days, { step: 1, min: 1, u: "days" }), "Slower than the advice setting: the dose is changed every 3 days")}
+        ${this.field("Largest change at once", this.ctl("num", f("max_step_pct"), a.max_step_pct, { step: 1, min: 1, max: 100, u: "%" }))}
+        ${this.field("Wait between changes", this.ctl("num", f("min_hours_between_changes"), a.min_hours_between_changes, { step: 1, min: 0, u: "h" }), "68 h = a change every 3 days. Readings are still checked every day")}
+        ${this.field("NaOH may add at most", this.ctl("num", f("max_dkh_per_day"), a.max_dkh_per_day, { step: 0.05, min: 0.05, u: "dKH/day" }), "A hard ceiling on the dose")}
+        ${this.field("Never raise when above target by", this.ctl("num", f("no_raise_margin"), a.no_raise_margin, { step: 0.05, min: 0, u: "dKH" }))}
+        ${this.field("Lower at once when above target by", this.ctl("num", f("force_lower_margin"), a.force_lower_margin, { step: 0.05, min: 0, u: "dKH" }), "Ignores the wait between changes")}
+        ${Number(this.alkCfg().fluoride_mg_per_l) > 0 ? this.field("Fluoride at most", this.ctl("num", f("max_fluoride_mg_per_day"), a.max_fluoride_mg_per_day, { step: 0.1, min: 0, u: "mg/day" }), "0 = no limit") : ""}
+        ${this.field("Notify", this.ctl("bool", f("notify"), a.notify), "A message for every dose change and when a decision is blocked")}
+        <div class="row-btns">${this.btn("alkctl_run", "Decide now", {}, "ghost sm", "mdi:play")}${this.btn("alkctl_reset", "Reset simulated doser", {}, "ghost sm", "mdi:restart")}</div>
+        <p class="hint">The first change comes after the controller has seen a full averaging window of its own doses (about 4 days), so a dose change made before it started can't be mistaken for the tank's appetite.</p></div>`;
+  },
+  alkCtlOverview() {
+    const m = (this.cfg.alk_control || {}).mode;
+    if (!this.alkCfg().enabled || !m || m === "off") return "";
+    return `${this.sec("NaOH dose control (simulated)")}<div class="card alk" data-live="alkctl"></div>`;
+  },
+  alkCtlLive() {
+    const c = this.st(["alk_control"], {}) || {}; const d = c.decision || {}, dose = c.dose || {};
+    if (!c.mode || c.mode === "off") return "";
+    const tone = { raise: "warn", lower: "warn", hold: "ok", blocked: "bad", learning: "", setup: "warn" }[d.state] ?? "";
+    const label = { raise: "Raise NaOH", lower: "Lower NaOH", hold: "Keep NaOH as is", blocked: "Dose held", learning: "Learning", setup: "Needs setup" }[d.state] || "Waiting for the first decision";
+    const when = d.at ? new Date(d.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    const kv = (icon, t) => `<div class="kv">${this.icon(icon)}<span>${t}</span></div>`;
+    return `<div class="r"><div class="ah ${tone}c">${this.icon("mdi:beaker-plus-outline")}<b>${esc(label)}</b></div>
+      ${dose.ml_day == null ? "" : `<div class="dose"><span class="muted">NaOH</span><b>${fmt(dose.ml_day, 1)}</b><span class="muted">mL/day</span><span class="chip info">${esc(dose.doses_per_day)} × ${fmt(dose.ml_per_dose, 1)} mL</span></div>`}
+      ${d.text ? `<p class="hint">${esc(d.text)}</p>` : ""}
+      ${d.kh_avg == null ? "" : kv("mdi:chart-line", `Average ${fmt(d.kh_avg, 2)} dKH${d.kh_now == null ? "" : ` · true now ≈ ${fmt(d.kh_now, 2)}`}${d.loss_dkh_day == null ? "" : ` · tank uses ${fmt(d.loss_dkh_day, 2)} dKH/day net`}`)}
+      ${d.target == null ? "" : kv("mdi:target", `Target ${fmt(d.target, 2)} dKH · from Alkalinity advice settings`)}
+      ${when ? kv("mdi:clock-outline", `Last decision ${esc(when)}`) : ""}
+      ${(c.log || []).length ? `<div class="kv">${this.icon("mdi:history")}<span><b>Recent dose changes</b></span></div>${[...c.log].reverse().map((e) => `<div class="kv"><span>${esc(new Date(e.at).toLocaleDateString([], { month: "short", day: "numeric" }))}</span><span>${fmt(e.dose_before, 1)} → <b>${fmt(e.dose, 1)}</b> mL/day</span><span class="muted">avg ${e.kh_avg == null ? "—" : fmt(e.kh_avg, 2)} → target ${e.target == null ? "—" : fmt(e.target, 2)}</span></div>`).join("")}` : ""}
+      <p class="hint">Every decision is also saved to ${esc(c.log_file || "a log file")} in the Home Assistant config folder.</p>
+      <p class="hint">Simulated: nothing is sent to the doser.</p></div>`;
   },
 });
 

@@ -15,6 +15,7 @@ from .const import RESEND_SECONDS, SIGNAL_UPDATE, STORE_CONFIG, STORE_RUNTIME, T
 from . import logic
 from .logic import Controller, Input, merge_config
 from . import advisor
+from .alk_control import AlkControl
 
 ADVICE_EVERY = timedelta(minutes=10)
 
@@ -23,7 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 SWITCHABLE = {"switch", "light", "fan", "input_boolean", "siren", "humidifier", "select"}
 CONFIG_SECTIONS = {
     "probes", "level_sensors", "timers", "illumination", "light_reduction", "feed_pauses", "maintenance",
-    "level_circuits", "logic", "channels", "reminders", "power_cut", "notify", "data_timeout_min", "data_source", "controllers", "source_kinds", "doser_sections", "doser_names", "outlet_names", "alk_advisor",
+    "level_circuits", "logic", "channels", "reminders", "power_cut", "notify", "data_timeout_min", "data_source", "controllers", "source_kinds", "doser_sections", "doser_names", "outlet_names", "alk_advisor", "alk_control",
 }
 
 
@@ -44,6 +45,7 @@ class Runtime:
         self.advice: dict[str, Any] = {}
         self._last_advice_key: str = ""
         self._unsub_advice: CALLBACK_TYPE | None = None
+        self.alk_control: AlkControl | None = None
 
     async def async_start(self) -> None:
         cfg = await self.cfg_store.async_load()
@@ -51,7 +53,10 @@ class Runtime:
         self._hours = rt.pop("_hours", {}) if isinstance(rt, dict) else {}
         self._last_daily = rt.pop("_last_daily", "") if isinstance(rt, dict) else ""
         self._last_advice_key = rt.pop("_last_advice", "") if isinstance(rt, dict) else ""
+        saved_ctl = rt.pop("_alk_control", None) if isinstance(rt, dict) else None
         self.ctl = Controller(cfg, rt, started=dt_util.now())
+        self.alk_control = AlkControl(self.hass, self)
+        self.alk_control.load(saved_ctl)
         self._tick()
         self._unsub = async_track_time_interval(self.hass, self._interval, timedelta(seconds=TICK_SECONDS))
         self._unsub_advice = async_track_time_interval(self.hass, self._advice_interval, ADVICE_EVERY)
@@ -76,7 +81,13 @@ class Runtime:
         data["_hours"] = self._hours
         data["_last_daily"] = self._last_daily
         data["_last_advice"] = self._last_advice_key
+        if self.alk_control:
+            data["_alk_control"] = self.alk_control.dump()
         return data
+
+    def mark_dirty(self) -> None:
+        """Save the runtime state soon (used by the dose controller)."""
+        self._save_rt()
 
     def _save_rt(self) -> None:
         self.rt_store.async_delay_save(self._rt_data, 30)
@@ -106,6 +117,10 @@ class Runtime:
         await self.async_save_config()
         if section == "alk_advisor":
             await self.async_advise()
+        if section == "alk_control" and self.alk_control:
+            if self.alk_control.mode != "off" and not self.alk_control.state:
+                self.alk_control._init_state(dt_util.utcnow())
+                self._save_rt()
         self._tick()
 
     # ------------------------------------------------------------------ inputs
@@ -148,6 +163,7 @@ class Runtime:
         self._apply(status, now, dt)
         self._notify(status, now)
         status["alk_advice"] = self.advice
+        status["alk_control"] = self.alk_control.public() if self.alk_control else {}
         self.status = status
         self._save_rt()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
@@ -227,6 +243,8 @@ class Runtime:
     @callback
     def _advice_interval(self, _now) -> None:
         self.hass.async_create_task(self.async_advise())
+        if self.alk_control:
+            self.hass.async_create_task(self.alk_control.async_tick(dt_util.utcnow()))
 
     async def _history(self, entity_id: str, start: datetime, readings: bool = False) -> list[tuple[datetime, float]]:
         """Numeric history of one entity from the recorder, values converted to mL for volume units.
@@ -445,6 +463,10 @@ class Runtime:
                 raise ValueError(f"No switch channel {n}")
             ch["manual"] = "on" if value in (True, "on", 1, "1") else "off"
             await self.async_save_config()
+        elif action == "alk_control_run":
+            await self.alk_control.async_run(force=True)
+        elif action == "alk_control_reset":
+            await self.alk_control.async_reset()
         elif action == "reset_hours":
             self._hours.pop(str(int(n)), None)
         else:

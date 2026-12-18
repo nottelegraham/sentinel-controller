@@ -425,9 +425,9 @@ def test_dkh_sources():
     assert advisor.parse_source(sid) == ("aquarino_kh", "E1", "alkalinity_probe_mv")
     assert advisor.parse_source("custom") is None and advisor.parse_source("") is None
     assert advisor.parse_source("aquarino_kh:E1:not_a_source") is None
-    assert "probe mV" in advisor.source_label("alkalinity_probe_mv")
+    assert "default KH" in advisor.source_label("alkalinity_probe_mv")  # every Sentinel KH source reads the default KH (Dec 16)
     assert advisor.parse_source("aquarino_kh:E1:alkalinity_average") == ("aquarino_kh", "E1", "alkalinity_average")
-    assert "average" in advisor.source_label("alkalinity_average")
+    assert "default KH" in advisor.source_label("alkalinity_average")
     t0 = datetime(2026, 12, 4, 12)
     pts = [(t0, 9.3), (t0 + timedelta(hours=2), 9.4), (t0, 9.35)]
     assert advisor.dedupe_readings(pts) == [(t0, 9.35), (t0 + timedelta(hours=2), 9.4)]

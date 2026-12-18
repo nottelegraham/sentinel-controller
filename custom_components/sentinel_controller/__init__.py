@@ -38,6 +38,8 @@ SERVICES = {
     "acknowledge_reminder": vol.Schema({vol.Required("n"): N}),
     "manual_override": vol.Schema({vol.Required("value"): cv.boolean}),
     "channel_manual": vol.Schema({vol.Required("n"): N, vol.Required("value"): cv.boolean}),
+    "alk_control_run": vol.Schema({}),
+    "alk_control_reset": vol.Schema({}),
 }
 
 

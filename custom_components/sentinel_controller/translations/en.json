@@ -114,6 +114,16 @@
           "description": "On or off."
         }
       }
+    },
+    "alk_control_run": {
+      "name": "Run NaOH dose control now",
+      "description": "Make the NaOH dose decision now instead of waiting for the daily decision time.",
+      "fields": {}
+    },
+    "alk_control_reset": {
+      "name": "Reset simulated NaOH doser",
+      "description": "Forget the simulated doser's dose history and start again from the settings.",
+      "fields": {}
     }
   }
 }
