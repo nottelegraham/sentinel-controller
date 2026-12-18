@@ -239,6 +239,43 @@ async def test_older_sentinel_kh_choice_reads_the_default_kh(hass, hass_ws_clien
     assert advisor.effective_key("other", "alkalinity_average") == "alkalinity_average"
 
 
+async def test_doser_container_numbers(hass, hass_ws_client):
+    vol = "sensor.ghl_doser_pump_1_calcium_volume_ml"
+    hass.states.async_set(vol, "1704", {"friendly_name": "GHL Doser Pump 1 Calcium volume ml", "unit_of_measurement": "mL"})
+    entry = MockConfigEntry(domain=DOMAIN, data={}, title="Sentinel Controller")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not hass.states.async_all("number")
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "sentinel_controller/save", "section": "doser_containers",
+                        "value": {vol: 2000, "sensor.ghl_doser_pump_5_change_waste_volume_ml": 0}})
+    r = await ws.receive_json(); assert r["success"], r
+    assert r["result"]["config"]["doser_containers"] == {vol: 2000}
+    await hass.async_block_till_done()
+    st = hass.states.get("number.sentinel_controller_ghl_doser_pump_1_calcium_container")
+    assert st is not None, [s.entity_id for s in hass.states.async_all("number")]
+    assert float(st.state) == 2000
+    assert st.attributes["volume_entity"] == vol and st.attributes["level_pct"] == 85.2
+
+    # setting the number (e.g. from an automation) updates the same setting
+    await hass.services.async_call("number", "set_value", {"entity_id": st.entity_id, "value": 1800}, blocking=True)
+    await hass.async_block_till_done()
+    await ws.send_json({"id": 2, "type": "sentinel_controller/get"})
+    r = await ws.receive_json(); assert r["result"]["config"]["doser_containers"] == {vol: 1800}
+
+    # bad values are refused
+    await ws.send_json({"id": 3, "type": "sentinel_controller/save", "section": "doser_containers", "value": {vol: -1}})
+    r = await ws.receive_json(); assert not r["success"]
+
+    # clearing the size removes the entity
+    await ws.send_json({"id": 4, "type": "sentinel_controller/save", "section": "doser_containers", "value": {}})
+    r = await ws.receive_json(); assert r["success"], r
+    await hass.async_block_till_done()
+    assert hass.states.get(st.entity_id) is None
+
+
 async def test_naoh_dose_control_simulated(hass, hass_ws_client):
     entry = MockConfigEntry(domain=DOMAIN, data={}, title="Sentinel Controller")
     entry.add_to_hass(hass)

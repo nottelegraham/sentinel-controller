@@ -23,7 +23,7 @@ from .const import CARD_VERSION, DOMAIN, STATIC_URL
 from .lovelace_resource import async_register_resource
 from .runtime import Runtime
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 N = vol.All(vol.Coerce(int), vol.Range(1, 48))
